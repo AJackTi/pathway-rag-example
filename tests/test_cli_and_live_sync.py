@@ -1,5 +1,7 @@
 import shutil
 import socket
+
+import httpx
 import pytest
 
 from pathway_rag.cli import main
@@ -53,6 +55,31 @@ def test_live_mock_server_syncs_create_modify_delete_in_real_time_with_zero_rest
         socket.create_connection(("127.0.0.1", captured_port), timeout=1)
 
 
+@pytest.mark.filterwarnings("ignore:Skipping")
+def test_escaping_symlink_does_not_freeze_the_live_index(tmp_path):
+    outside = tmp_path / "outside.md"
+    outside.write_text("OUTSIDE-1", encoding="utf-8")
+    watch_dir = tmp_path / "live"
+    watch_dir.mkdir()
+    (watch_dir / "old.md").write_text("OLD-1", encoding="utf-8")
+    with LiveMockPathwayServer(watch_dir=watch_dir, poll_interval=60) as srv:
+        with PathwayClient(Settings(base_url=srv.base_url)) as client:
+            (watch_dir / "escape.md").symlink_to(outside)
+            (watch_dir / "old.md").unlink()
+            (watch_dir / "new.md").write_text("NEW-1", encoding="utf-8")
+            srv.sync_now()
+            assert [d["path"] for d in client.list_documents()] == ["new.md"]
+
+
+def test_mock_exposes_the_same_routes_and_methods_as_the_real_server(tmp_path):
+    with LiveMockPathwayServer(watch_dir=tmp_path) as srv:
+        # Status codes observed on pathway==0.35.0 with BaseRAGQuestionAnswerer.build_server
+        assert httpx.post(f"{srv.base_url}/v1/inputs", json={}).status_code == 404
+        for path in ["/v1/statistics", "/v2/list_documents"]:
+            assert httpx.post(f"{srv.base_url}{path}", json={}).status_code == 200
+            assert httpx.get(f"{srv.base_url}{path}").status_code == 405
+
+
 def test_cli_demo_offline_and_subcommands(monkeypatch, tmp_path, capsys):
     for key in ["RAG_ENV_FILE", "PATHWAY_BASE_URL", "PATHWAY_API_KEY", "PATHWAY_WATCH_DIR"]:
         monkeypatch.delenv(key, raising=False)
@@ -74,7 +101,6 @@ def test_cli_demo_offline_and_subcommands(monkeypatch, tmp_path, capsys):
         assert main(["inputs"]) == 0
         assert "pricing_alerts.md" in capsys.readouterr().out
         # Mock server rejects invalid k with HTTP 400 and defaults /v2/answer return_context_docs=False
-        import httpx
         bad_k = httpx.post(f"{srv.base_url}/v1/retrieve", json={"query": "INC-701", "k": "abc"})
         assert bad_k.status_code == 400
         bad_k0 = httpx.post(f"{srv.base_url}/v1/retrieve", json={"query": "INC-701", "k": 0})

@@ -3,13 +3,15 @@
 from __future__ import annotations
 
 import errno
+import os
+import warnings
 from pathlib import Path
 
-ALLOWED_EXTENSIONS = frozenset({".md", ".txt"})
+ALLOWED_EXTENSIONS = frozenset({".md"})  # Same files as object_pattern in pathway_server.py
 
 
 class UnsafePathError(ValueError):
-    """Raised when a watched file resolves outside the allowed directory or loops."""
+    """Raised when the watched directory, or a file in it, is a circular symlink."""
 
 
 def _safe_resolve(path: Path, *, strict: bool = True) -> Path:
@@ -23,38 +25,48 @@ def _safe_resolve(path: Path, *, strict: bool = True) -> Path:
         raise
 
 
+def resolve_watched_file(entry: Path, watch_dir: Path) -> Path | None:
+    """Return the real path of a file that may be indexed, or None if it must be skipped.
+
+    Skips dotfiles, other extensions, broken links and any path that resolves outside `watch_dir`.
+    Used by both the real Pathway server and the offline simulator.
+    """
+    base = _safe_resolve(watch_dir)
+    try:
+        # Pathway may report an absolute path for a relative watch directory
+        rel_parts = Path(os.path.abspath(entry)).relative_to(os.path.abspath(watch_dir)).parts
+        resolved = _safe_resolve(entry)
+    except UnsafePathError as exc:
+        warnings.warn(f"Skipping {entry}: {exc}", stacklevel=2)
+        return None
+    except (OSError, ValueError):
+        return None
+    if not resolved.is_relative_to(base):
+        warnings.warn(f"Skipping {entry}: it resolves outside {watch_dir}.", stacklevel=2)
+        return None
+    if any(part.startswith(".") for part in (*rel_parts, *resolved.relative_to(base).parts)):
+        return None
+    if entry.suffix.lower() not in ALLOWED_EXTENSIONS or resolved.suffix.lower() not in ALLOWED_EXTENSIONS:
+        return None
+    return resolved if resolved.is_file() else None
+
+
 def scan_watch_dir(watch_dir: Path, *, max_bytes: int = 10 * 1024 * 1024) -> list[Path]:
     """Return deduplicated, boundary-verified readable text/Markdown files under `watch_dir`."""
     if not watch_dir.exists() or not watch_dir.is_dir():
         raise FileNotFoundError(f"Watch directory not found: {watch_dir}")
 
-    base = _safe_resolve(watch_dir, strict=True)
     found: list[Path] = []
     seen: set[Path] = set()
 
     for entry in sorted(watch_dir.rglob("*")):
-        rel_parts = entry.relative_to(watch_dir).parts
-        if any(part.startswith(".") for part in rel_parts):
+        resolved = resolve_watched_file(entry, watch_dir)
+        if resolved is None or resolved in seen:
             continue
-        if entry.is_dir() and not entry.is_symlink():
-            continue
-        if entry.suffix.lower() not in ALLOWED_EXTENSIONS:
-            continue
-
         try:
-            resolved = _safe_resolve(entry, strict=True)
+            size = resolved.stat().st_size
         except FileNotFoundError:
             continue
-        if not resolved.is_relative_to(base):
-            raise UnsafePathError(f"Path {entry} resolves outside watched directory {watch_dir}.")
-        if not resolved.is_file() or resolved in seen:
-            continue
-        resolved_rel = resolved.relative_to(base)
-        if any(part.startswith(".") for part in resolved_rel.parts):
-            continue
-        if resolved.suffix.lower() not in ALLOWED_EXTENSIONS:
-            continue
-        size = resolved.stat().st_size
         if size == 0 or size > max_bytes:
             continue
 

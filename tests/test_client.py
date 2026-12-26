@@ -12,16 +12,11 @@ def _make_client(handler, api_key: str | None = "secret-pathway-token-555"):
     return PathwayClient(settings, http_client=http_client)
 
 
-def test_statistics_inputs_retrieve_answer_and_list_documents():
+def test_statistics_retrieve_answer_and_list_documents():
     def handler(request: httpx.Request) -> httpx.Response:
         path = request.url.path
         if path == "/v1/statistics":
             return httpx.Response(200, json={"file_count": 4, "last_modified": 1735200000, "last_indexed": 1735200001})
-        if path == "/v1/inputs":
-            return httpx.Response(
-                200,
-                json=[{"path": "data/live_docs/pricing_alerts.md", "modified_at": 1735200000, "seen_at": 1735200001}],
-            )
         if path == "/v1/retrieve":
             body = json.loads(request.content.decode())
             assert body["query"] == "ALERT-FIN-01"
@@ -51,6 +46,7 @@ def test_statistics_inputs_retrieve_answer_and_list_documents():
                 },
             )
         if path == "/v2/list_documents":
+            assert json.loads(request.content.decode())["filepath_globpattern"] == "*pricing*"
             return httpx.Response(200, json=[{"path": "data/live_docs/pricing_alerts.md", "status": "indexed"}])
         return httpx.Response(404)
 
@@ -58,16 +54,13 @@ def test_statistics_inputs_retrieve_answer_and_list_documents():
         stats = client.statistics()
         assert stats.file_count == 4 and stats.last_indexed == 1735200001
 
-        inputs = client.inputs()
-        assert len(inputs) == 1 and "pricing_alerts.md" in inputs[0]["path"]
-
         chunks = client.retrieve("ALERT-FIN-01", k=3, filepath_globpattern="*pricing*")
         assert len(chunks) == 1 and chunks[0].dist == pytest.approx(0.11)
 
         ans = client.answer("What is ALERT-FIN-01?", return_context_docs=True)
         assert "$5,000/day" in ans.response and len(ans.context_docs) == 1
 
-        docs = client.list_documents()
+        docs = client.list_documents(filepath_globpattern="*pricing*")
         assert len(docs) == 1
 
 
@@ -77,7 +70,7 @@ def test_errors_redact_token_and_wrap_non_json_and_validate():
     def handler(request: httpx.Request) -> httpx.Response:
         if request.url.path == "/v1/statistics":
             return httpx.Response(401, json={"detail": f"Bad Bearer {secret}"})
-        if request.url.path == "/v1/inputs":
+        if request.url.path == "/v2/list_documents":
             return httpx.Response(200, text="<html>Not JSON</html>")
         return httpx.Response(500)
 
@@ -87,7 +80,7 @@ def test_errors_redact_token_and_wrap_non_json_and_validate():
         assert secret not in str(exc_info.value)
 
         with pytest.raises(PathwayAPIError, match="JSON"):
-            client.inputs()
+            client.list_documents()
 
         with pytest.raises(ValueError, match="Query"):
             client.retrieve("   ")

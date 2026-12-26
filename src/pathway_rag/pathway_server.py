@@ -10,8 +10,10 @@ from __future__ import annotations
 
 import os
 import sys
+from pathlib import Path
 
 from pathway_rag.config import load_settings
+from pathway_rag.files import resolve_watched_file
 
 
 def _ollama_model_id(name: str) -> str:
@@ -46,6 +48,13 @@ def main() -> int:
         with_metadata=True,
         object_pattern="*.md",
     )
+
+    # pw.io.fs.read follows symlinks and reads dotfiles, so drop unsafe rows before anything is embedded
+    @pw.udf
+    def is_safe(path: str) -> bool:
+        return resolve_watched_file(Path(path), settings.watch_dir) is not None
+
+    docs = docs.filter(is_safe(pw.unwrap(pw.this._metadata["path"].as_str())))
 
     if settings.provider == "openai":
         if not settings.openai_api_key:
