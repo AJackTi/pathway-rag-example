@@ -102,3 +102,7 @@ make test
 * **Official Pathway Repository:** [pathwaycom/pathway](https://github.com/pathwaycom/pathway)
 * **Official Pathway LLM App Templates:** [pathwaycom/llm-app](https://github.com/pathwaycom/llm-app)
 * **Previous (#4/8):** [anythingllm-rag-example](https://github.com/AJackTi/anythingllm-rag-example) · **Next (#6/8):** [privategpt-rag-example](https://github.com/AJackTi/privategpt-rag-example)
+
+## License
+
+[MIT](LICENSE)
