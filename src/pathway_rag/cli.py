@@ -10,7 +10,7 @@ from pathlib import Path
 
 from pathway_rag.client import PathwayAPIError, PathwayClient
 from pathway_rag.config import ConfigError, Settings, load_settings
-from pathway_rag.files import UnsafePathError
+from pathway_rag.files import UnsafePathError, scan_watch_dir
 from pathway_rag.live_mock_server import LiveMockPathwayServer
 
 
@@ -26,11 +26,14 @@ def _build_parser() -> argparse.ArgumentParser:
     )
     sub = parser.add_subparsers(dest="command", required=True)
 
-    p_stats = sub.add_parser("stats", help="Inspect live index file_count and timestamps via /v1/statistics.")
-    p_stats.add_argument("--glob", type=str, default=None, help="Optional filepath_globpattern filter.")
+    sub.add_parser("stats", help="Inspect live index file_count and timestamps via /v1/statistics.")
 
-    p_inputs = sub.add_parser("inputs", help="List tracked files in the live index via /v1/inputs.")
-    p_inputs.add_argument("--glob", type=str, default=None)
+    p_inputs = sub.add_parser(
+        "inputs",
+        aliases=["list-documents"],
+        help="List tracked files in the live index via POST /v2/list_documents.",
+    )
+    p_inputs.add_argument("--filter", dest="metadata_filter", type=str, default=None)
 
     p_ret = sub.add_parser("retrieve", help="Run live similarity search via /v1/retrieve.")
     p_ret.add_argument("query", type=str)
@@ -50,9 +53,16 @@ def _build_parser() -> argparse.ArgumentParser:
 
 
 def _run_demo_offline(source_dir: Path) -> int:
+    validated_files = scan_watch_dir(source_dir)
+    base_resolved = source_dir.resolve()
     with tempfile.TemporaryDirectory(prefix="pathway-live-demo-") as tmp:
         live_dir = Path(tmp) / "live_docs"
-        shutil.copytree(source_dir, live_dir)
+        live_dir.mkdir(parents=True, exist_ok=True)
+        for src_file in validated_files:
+            rel = src_file.relative_to(base_resolved)
+            dest = live_dir / rel
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(src_file, dest)
 
         with LiveMockPathwayServer(watch_dir=live_dir, poll_interval=0.05) as srv:
             with PathwayClient(Settings(base_url=srv.base_url)) as client:
@@ -60,7 +70,8 @@ def _run_demo_offline(source_dir: Path) -> int:
                 print(f"[1/6] Live Index Started ({srv.base_url}) -> file_count={s0.file_count}, last_indexed={s0.last_indexed}")
 
                 inc_hits = client.retrieve("INC-701 egress spike", k=2)
-                print(f"[2/6] Baseline Retrieve ('INC-701') -> {len(inc_hits)} hit(s): {_preview(inc_hits[0].text, 90)}")
+                inc_preview = _preview(inc_hits[0].text, 90) if inc_hits else "(no matching chunk)"
+                print(f"[2/6] Baseline Retrieve ('INC-701') -> {len(inc_hits)} hit(s): {inc_preview}")
                 before_flash = client.retrieve("FLASH-999", k=2)
                 print(f"      Query 'FLASH-999' before file drop -> {len(before_flash)} hit(s)")
 
@@ -73,7 +84,8 @@ def _run_demo_offline(source_dir: Path) -> int:
                 srv.sync_now()
                 s1 = client.statistics()
                 after_drop = client.retrieve("FLASH-999", k=2)
-                print(f"[3/6] Dropped NEW file live (ZERO restart) -> file_count={s1.file_count} | hit={_preview(after_drop[0].text, 90)}")
+                drop_preview = _preview(after_drop[0].text, 90) if after_drop else "(none)"
+                print(f"[3/6] Dropped NEW file live (ZERO restart) -> file_count={s1.file_count} | hit={drop_preview}")
 
                 flash_file.write_text(
                     "# Meridian Cloud — Live Flash Outage\n"
@@ -85,7 +97,8 @@ def _run_demo_offline(source_dir: Path) -> int:
                 print(f"[4/6] Modified file live -> /v2/answer reflects immediately: {_preview(ans_mod.response, 95)}")
 
                 comp = client.retrieve("SOC2-LIVE EU-CENTRAL-1", k=2, filepath_globpattern="*compliance*")
-                print(f"[5/6] Filtered Retrieve (glob='*compliance*') -> {len(comp)} hit(s) from {comp[0].metadata.get('path')}")
+                comp_src = comp[0].metadata.get("path") if comp else "none"
+                print(f"[5/6] Filtered Retrieve (glob='*compliance*') -> {len(comp)} hit(s) from {comp_src}")
 
                 flash_file.unlink()
                 srv.sync_now()
@@ -105,11 +118,11 @@ def main(argv: list[str] | None = None) -> int:
 
         with PathwayClient(settings) as client:
             if args.command == "stats":
-                s = client.statistics(filepath_globpattern=args.glob)
+                s = client.statistics()
                 print(f"file_count={s.file_count} last_modified={s.last_modified} last_indexed={s.last_indexed}")
                 return 0
-            if args.command == "inputs":
-                for item in client.inputs(filepath_globpattern=args.glob):
+            if args.command in {"inputs", "list-documents"}:
+                for item in client.list_documents(metadata_filter=args.metadata_filter):
                     print(f"- {item.get('path')} (modified_at={item.get('modified_at')})")
                 return 0
             if args.command == "retrieve":

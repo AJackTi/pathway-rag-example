@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import math
 import os
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from urllib.parse import urlparse
 
@@ -32,7 +32,8 @@ class Settings:
     """Validated runtime settings for Pathway v0.35.0 live RAG."""
 
     base_url: str = DEFAULT_BASE_URL
-    api_key: str | None = None
+    api_key: str | None = field(default=None, repr=False)
+    openai_api_key: str | None = field(default=None, repr=False)
     watch_dir: Path = Path("data/live_docs")
     timeout_seconds: float = 60.0
     provider: str = "ollama"
@@ -87,6 +88,7 @@ def load_settings(env_file: Path | None = None) -> Settings:
     return Settings(
         base_url=_get_env(merged, "PATHWAY_BASE_URL", DEFAULT_BASE_URL) or DEFAULT_BASE_URL,
         api_key=_get_env(merged, "PATHWAY_API_KEY") or None,
+        openai_api_key=_get_env(merged, "OPENAI_API_KEY") or None,
         watch_dir=Path(_get_env(merged, "PATHWAY_WATCH_DIR") or "data/live_docs"),
         timeout_seconds=_parse_float(merged, "PATHWAY_TIMEOUT_SECONDS", 60.0),
         provider=_get_env(merged, "PATHWAY_PROVIDER", "ollama") or "ollama",

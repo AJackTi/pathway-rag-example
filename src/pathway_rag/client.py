@@ -115,19 +115,9 @@ class PathwayClient:
                 "Expected JSON response body from Pathway server.",
             ) from None
 
-    def statistics(
-        self,
-        *,
-        metadata_filter: str | None = None,
-        filepath_globpattern: str | None = None,
-    ) -> IndexStatistics:
+    def statistics(self) -> IndexStatistics:
         """POST /v1/statistics — live document count and last_modified/last_indexed timestamps."""
-        body: dict[str, Any] = {}
-        if metadata_filter:
-            body["metadata_filter"] = metadata_filter
-        if filepath_globpattern:
-            body["filepath_globpattern"] = filepath_globpattern
-        data = self._request_json("POST", "/v1/statistics", json=body)
+        data = self._request_json("POST", "/v1/statistics", json={})
         d = data if isinstance(data, dict) else {}
         return IndexStatistics(
             file_count=int(d.get("file_count") or 0),

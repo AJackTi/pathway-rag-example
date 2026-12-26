@@ -12,7 +12,7 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import urlparse
 
-from pathway_rag.files import scan_watch_dir
+from pathway_rag.files import UnsafePathError, scan_watch_dir
 
 _TOKEN_RE = re.compile(r"[\w]+(?:[.-][\w]+)*", re.UNICODE)
 _MAX_REQUEST_BYTES = 5 * 1024 * 1024
@@ -41,67 +41,75 @@ class _LiveIndexState:
     def __init__(self, watch_dir: Path) -> None:
         self.watch_dir = watch_dir.resolve()
         self.lock = threading.Lock()
+        self._sync_lock = threading.Lock()
         # rel_path -> {"mtime_ns": int, "size": int, "modified_at": int, "seen_at": int, "chunks": list[dict]}
         self.files: dict[str, dict[str, Any]] = {}
         self.last_modified: int | None = None
         self.last_indexed: int | None = None
 
     def sync_now(self) -> dict[str, int]:
-        """Incrementally add, update, or evict files whose disk state changed."""
-        current_paths = scan_watch_dir(self.watch_dir)
-        disk_map: dict[str, tuple[Path, int, int]] = {}
-        for p in current_paths:
-            rel = str(p.relative_to(self.watch_dir)).replace("\\", "/")
-            st = p.stat()
-            disk_map[rel] = (p, st.st_mtime_ns, st.st_size)
-
-        now_ts = int(time.time())
-        added = updated = deleted = 0
-
-        with self.lock:
-            # 1. Evict deleted files immediately
-            for rel in list(self.files.keys()):
-                if rel not in disk_map:
-                    del self.files[rel]
-                    deleted += 1
-
-            # 2. Index new or modified files only (incremental diff)
-            for rel, (path, mtime_ns, size) in disk_map.items():
-                prev = self.files.get(rel)
-                if prev is not None and prev["mtime_ns"] == mtime_ns and prev["size"] == size:
+        """Incrementally add, update, or evict files whose disk state changed (serialized)."""
+        with self._sync_lock:
+            current_paths = scan_watch_dir(self.watch_dir)
+            disk_map: dict[str, tuple[Path, int, int]] = {}
+            for p in current_paths:
+                rel = str(p.relative_to(self.watch_dir)).replace("\\", "/")
+                try:
+                    st = p.stat()
+                except FileNotFoundError:
                     continue
-                text = path.read_text(encoding="utf-8", errors="replace").strip()
-                paras = [p.strip() for p in re.split(r"\n\s*\n", text) if p.strip()]
-                chunks = [
-                    {
-                        "text": para,
-                        "metadata": {
-                            "path": rel,
-                            "modified_at": int(mtime_ns // 1_000_000_000),
-                            "seen_at": now_ts,
-                            "chunk_index": idx,
-                        },
+                disk_map[rel] = (p, st.st_mtime_ns, st.st_size)
+
+            now_ts = int(time.time())
+            added = updated = deleted = 0
+
+            with self.lock:
+                # 1. Evict deleted files immediately
+                for rel in list(self.files.keys()):
+                    if rel not in disk_map:
+                        del self.files[rel]
+                        deleted += 1
+
+                # 2. Index new or modified files only (incremental diff)
+                for rel, (path, mtime_ns, size) in disk_map.items():
+                    prev = self.files.get(rel)
+                    if prev is not None and prev["mtime_ns"] == mtime_ns and prev["size"] == size:
+                        continue
+                    try:
+                        text = path.read_text(encoding="utf-8", errors="replace").strip()
+                    except FileNotFoundError:
+                        continue
+                    paras = [p.strip() for p in re.split(r"\n\s*\n", text) if p.strip()]
+                    chunks = [
+                        {
+                            "text": para,
+                            "metadata": {
+                                "path": rel,
+                                "modified_at": int(mtime_ns // 1_000_000_000),
+                                "seen_at": now_ts,
+                                "chunk_index": idx,
+                            },
+                        }
+                        for idx, para in enumerate(paras, start=1)
+                    ]
+                    self.files[rel] = {
+                        "mtime_ns": mtime_ns,
+                        "size": size,
+                        "modified_at": int(mtime_ns // 1_000_000_000),
+                        "seen_at": now_ts,
+                        "chunks": chunks,
                     }
-                    for idx, para in enumerate(paras, start=1)
-                ]
-                self.files[rel] = {
-                    "mtime_ns": mtime_ns,
-                    "size": size,
-                    "modified_at": int(mtime_ns // 1_000_000_000),
-                    "seen_at": now_ts,
-                    "chunks": chunks,
-                }
-                if prev is None:
-                    added += 1
-                else:
-                    updated += 1
+                    if prev is None:
+                        added += 1
+                    else:
+                        updated += 1
 
-            if added or updated or deleted:
-                self.last_indexed = now_ts
-                mtimes = [entry["modified_at"] for entry in self.files.values()]
-                self.last_modified = max(mtimes) if mtimes else None
+                if added or updated or deleted:
+                    self.last_indexed = now_ts
+                    mtimes = [entry["modified_at"] for entry in self.files.values()]
+                    self.last_modified = max(mtimes) if mtimes else None
 
-        return {"added": added, "updated": updated, "deleted": deleted}
+            return {"added": added, "updated": updated, "deleted": deleted}
 
     @staticmethod
     def _matches_glob(rel_path: str, pattern: str | None) -> bool:
@@ -109,11 +117,9 @@ class _LiveIndexState:
             return True
         return fnmatch.fnmatch(rel_path, pattern) or fnmatch.fnmatch(Path(rel_path).name, pattern)
 
-    def statistics(self, filepath_globpattern: str | None = None) -> dict[str, Any]:
+    def statistics(self) -> dict[str, Any]:
         with self.lock:
-            matched = [
-                entry for rel, entry in self.files.items() if self._matches_glob(rel, filepath_globpattern)
-            ]
+            matched = list(self.files.values())
             if not matched:
                 return {"file_count": 0, "last_modified": None, "last_indexed": None}
             return {
@@ -122,18 +128,21 @@ class _LiveIndexState:
                 "last_indexed": self.last_indexed or max(e["seen_at"] for e in matched),
             }
 
-    def inputs(self, filepath_globpattern: str | None = None) -> list[dict[str, Any]]:
+    def inputs(self, filepath_globpattern: str | None = None, *, return_status: bool = False) -> list[dict[str, Any]]:
         with self.lock:
-            return [
-                {
+            out: list[dict[str, Any]] = []
+            for rel, entry in sorted(self.files.items()):
+                if not self._matches_glob(rel, filepath_globpattern):
+                    continue
+                item: dict[str, Any] = {
                     "path": rel,
                     "modified_at": entry["modified_at"],
                     "seen_at": entry["seen_at"],
-                    "status": "indexed",
                 }
-                for rel, entry in sorted(self.files.items())
-                if self._matches_glob(rel, filepath_globpattern)
-            ]
+                if return_status:
+                    item["_indexing_status"] = "INDEXED"
+                out.append(item)
+            return out
 
     def retrieve(
         self,
@@ -206,7 +215,7 @@ class LiveMockPathwayServer:
         while not self._stop_event.wait(self.poll_interval):
             try:
                 self.state.sync_now()
-            except OSError:
+            except (OSError, UnsafePathError):
                 continue
 
     def _make_handler(self) -> type[BaseHTTPRequestHandler]:
@@ -272,18 +281,32 @@ class LiveMockPathwayServer:
                     return
 
                 if path == "/v1/statistics":
-                    self._send_json(200, state.statistics(data.get("filepath_globpattern")))
+                    self._send_json(200, state.statistics())
                     return
                 if path in {"/v1/inputs", "/v2/list_documents"}:
-                    self._send_json(200, state.inputs(data.get("filepath_globpattern")))
+                    glob_pat = data.get("filepath_globpattern")
+                    if glob_pat is not None and not isinstance(glob_pat, str):
+                        self._send_json(400, {"detail": "filepath_globpattern must be a string"})
+                        return
+                    self._send_json(
+                        200,
+                        state.inputs(glob_pat, return_status=bool(data.get("return_status", False))),
+                    )
                     return
                 if path == "/v1/retrieve":
                     query = str(data.get("query") or "").strip()
                     if not query:
                         self._send_json(400, {"detail": "query must not be empty"})
                         return
-                    k = int(data.get("k") or 3)
-                    hits = state.retrieve(query, k=k, filepath_globpattern=data.get("filepath_globpattern"))
+                    raw_k = data.get("k", 3)
+                    if isinstance(raw_k, bool) or not isinstance(raw_k, int) or raw_k <= 0:
+                        self._send_json(400, {"detail": "k must be a positive integer"})
+                        return
+                    glob_pat = data.get("filepath_globpattern")
+                    if glob_pat is not None and not isinstance(glob_pat, str):
+                        self._send_json(400, {"detail": "filepath_globpattern must be a string"})
+                        return
+                    hits = state.retrieve(query, k=raw_k, filepath_globpattern=glob_pat)
                     self._send_json(200, hits)
                     return
                 if path == "/v2/answer":
@@ -297,7 +320,7 @@ class LiveMockPathwayServer:
                     else:
                         answer = "No relevant live documents found in the Pathway index."
                     payload: dict[str, Any] = {"response": answer}
-                    if data.get("return_context_docs", True):
+                    if data.get("return_context_docs", False):
                         payload["context_docs"] = [
                             {"text": h["text"], "metadata": h["metadata"]} for h in hits
                         ]

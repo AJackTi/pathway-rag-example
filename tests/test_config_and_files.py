@@ -20,13 +20,15 @@ def test_load_settings_defaults_and_non_mutating_dotenv(monkeypatch, tmp_path):
 
     env_file = tmp_path / ".env"
     env_file.write_text(
-        "PATHWAY_BASE_URL=http://127.0.0.1:8000/\nPATHWAY_TIMEOUT_SECONDS=30\n",
+        "PATHWAY_BASE_URL=http://127.0.0.1:8000/\nPATHWAY_TIMEOUT_SECONDS=30\nOPENAI_API_KEY=from-dotenv-key\n",
         encoding="utf-8",
     )
     settings = load_settings(env_file=env_file)
     assert settings.base_url == "http://127.0.0.1:8000"
     assert settings.timeout_seconds == 30.0
     assert settings.api_key is None
+    assert settings.openai_api_key == "from-dotenv-key"
+    assert "from-dotenv-key" not in repr(settings)
     assert "PATHWAY_TIMEOUT_SECONDS" not in os.environ
 
     example = load_settings(env_file=Path(".env.example"))

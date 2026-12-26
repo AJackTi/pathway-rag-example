@@ -12,7 +12,7 @@ data/live_docs/*.md  (Theo dõi liên tục — TẠO MỚI / SỬA / XÓA)
 ┌─────────────────────────────────────────────────────────────────────────┐
 │ Pathway Differential Dataflow Live Index (In-Memory + Disk UDF Cache)   │
 │  • POST /v1/statistics      -> file_count, last_modified, last_indexed  │
-│  • POST /v1/inputs          -> danh sách metadata tài liệu đang index   │
+│  • POST /v2/list_documents  -> danh sách metadata tài liệu đang index   │
 │  • POST /v1/retrieve        -> truy xuất top-K + lọc filepath_glob      │
 │  • POST /v2/answer          -> trả lời RAG trực tiếp + context_docs     │
 └─────────────────────────────────────────────────────────────────────────┘
@@ -40,6 +40,8 @@ make setup
 make demo-offline
 ```
 
+`make demo-offline` sao chép `data/live_docs/` sang thư mục theo dõi tạm thời, mở mock server Pathway trên `127.0.0.1`, thả file mới `flash_outage.md` (`FLASH-999`), sửa trạng thái `INVESTIGATING` → `RESOLVED`, lọc `*compliance*`, rồi xóa file để chứng minh `FLASH-999` được gỡ sạch khỏi index.
+
 ---
 
 ## 3. Chạy Pathway v0.35.0 Live Server thật
@@ -47,12 +49,13 @@ make demo-offline
 ### Cách A: Chạy Native trên macOS Apple Silicon / Linux *(nhanh nhất, không cần Docker)*
 ```bash
 cp .env.example .env
-make setup-live          # cài wheel native pathway==0.35.0
+make setup-live          # cài wheel native pathway[xpack-llm]==0.35.0
 ollama serve             # bật Ollama với qwen2.5:3b & nomic-embed-text
 make serve-live          # mở Pathway v0.35.0 tại http://127.0.0.1:8000
 ```
 
 ### Cách B: 1 Container Docker Compose (`127.0.0.1:8000`)
+*(Khi dùng `PATHWAY_PROVIDER=ollama` mặc định, hãy bật `ollama serve` trên máy chủ trước để container kết nối qua `host.docker.internal:11434`.)*
 ```bash
 cp .env.example .env
 make up
@@ -60,11 +63,24 @@ make up
 
 ### Năm bài thực hành CLI với Live Server (ở terminal thứ 2)
 ```bash
+# Bài 1: Kiểm tra chỉ số live & danh sách tài liệu đang index
 make stats
 make inputs
+
+# Bài 2: Truy xuất từ nguồn dữ liệu Meridian Cloud
 .venv/bin/python -m pathway_rag retrieve "INC-701 egress spike" --k 3
+
+# Bài 3: Lọc truy xuất theo filepath_globpattern
 .venv/bin/python -m pathway_rag retrieve "SOC2-LIVE" --glob "*compliance*" --k 2
+
+# Bài 4: Hỏi đáp RAG trực tiếp qua /v2/answer
 .venv/bin/python -m pathway_rag ask "What is the ALERT-FIN-01 budget threshold?"
+
+# Bài 5: Thả file mới vào data/live_docs/ khi server đang chạy và truy vấn ngay lập tức!
+printf '# Live Flash\nFLASH-888 status ACTIVE.\n' > data/live_docs/test_flash.md
+sleep 1
+.venv/bin/python -m pathway_rag retrieve "FLASH-888" --k 2
+rm data/live_docs/test_flash.md
 ```
 
 ---

@@ -19,7 +19,7 @@ dev = [
     "pyyaml>=6.0,<7.0",
 ]
 live = [
-    "pathway==0.35.0",
+    "pathway[xpack-llm]==0.35.0",
 ]
 
 [project.scripts]

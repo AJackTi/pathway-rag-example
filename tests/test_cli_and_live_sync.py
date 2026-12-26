@@ -73,6 +73,14 @@ def test_cli_demo_offline_and_subcommands(monkeypatch, tmp_path, capsys):
         assert "file_count=4" in capsys.readouterr().out
         assert main(["inputs"]) == 0
         assert "pricing_alerts.md" in capsys.readouterr().out
+        # Mock server rejects invalid k with HTTP 400 and defaults /v2/answer return_context_docs=False
+        import httpx
+        bad_k = httpx.post(f"{srv.base_url}/v1/retrieve", json={"query": "INC-701", "k": "abc"})
+        assert bad_k.status_code == 400
+        bad_k0 = httpx.post(f"{srv.base_url}/v1/retrieve", json={"query": "INC-701", "k": 0})
+        assert bad_k0.status_code == 400
+        ans_default = httpx.post(f"{srv.base_url}/v2/answer", json={"prompt": "INC-701"}).json()
+        assert "context_docs" not in ans_default
         assert main(["retrieve", "INC-701", "--k", "2"]) == 0
         assert "500 GB/hr" in capsys.readouterr().out
         assert main(["ask", "What is ALERT-FIN-01?"]) == 0

@@ -10,7 +10,7 @@ COPY src ./src
 COPY data ./data
 
 RUN pip install --no-cache-dir --upgrade pip \
-    && pip install --no-cache-dir "pathway==0.35.0" . \
+    && pip install --no-cache-dir "pathway[xpack-llm]==0.35.0" . \
     && mkdir -p /app/Cache && chown -R pathway:pathway /app
 
 USER pathway

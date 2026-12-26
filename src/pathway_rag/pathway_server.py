@@ -1,6 +1,6 @@
 """Real Pathway v0.35.0 live streaming RAG server (optional `[live]` dependency).
 
-Install native Pathway on macOS arm64 / Linux via:
+Install native Pathway with LLM xpack on macOS arm64 / Linux via:
     pip install -e ".[live]"
 and run:
     python -m pathway_rag.pathway_server
@@ -14,16 +14,21 @@ import sys
 from pathway_rag.config import load_settings
 
 
+def _ollama_model_id(name: str) -> str:
+    cleaned = name.strip()
+    return cleaned if cleaned.startswith("ollama/") else f"ollama/{cleaned}"
+
+
 def main() -> int:
     try:
         import pathway as pw
+        from pathway.stdlib.indexing.nearest_neighbors import BruteForceKnnFactory
         from pathway.xpacks.llm import embedders, llms, parsers, splitters
         from pathway.xpacks.llm.document_store import DocumentStore
         from pathway.xpacks.llm.question_answering import BaseRAGQuestionAnswerer
-        from pathway.stdlib.indexing.nearest_neighbors import BruteForceKnnFactory
     except ImportError:
         print(
-            "Pathway is not installed in this venv. Install the optional native wheel with:\n"
+            "Pathway LLM xpack is not installed in this venv. Install with:\n"
             "  .venv/bin/pip install -e '.[live]'\n"
             "Or run `make demo-offline` to explore live streaming RAG without extra installs.",
             file=sys.stderr,
@@ -39,26 +44,31 @@ def main() -> int:
         format="binary",
         mode="streaming",
         with_metadata=True,
+        object_pattern="*.md",
     )
 
     if settings.provider == "openai":
-        api_key = os.getenv("OPENAI_API_KEY", "").strip()
-        if not api_key:
-            print("Error: OPENAI_API_KEY must be set when PATHWAY_PROVIDER=openai.", file=sys.stderr)
+        if not settings.openai_api_key:
+            print("Error: OPENAI_API_KEY must be set in .env or environment when PATHWAY_PROVIDER=openai.", file=sys.stderr)
             return 1
-        embedder = embedders.OpenAIEmbedder(model=settings.embed_model)
-        chat_model = llms.OpenAIChat(model=settings.chat_model)
-    else:
-        base_v1 = settings.ollama_base_url.rstrip("/") + "/v1"
         embedder = embedders.OpenAIEmbedder(
             model=settings.embed_model,
-            base_url=base_v1,
-            api_key="ollama",
+            api_key=settings.openai_api_key,
         )
         chat_model = llms.OpenAIChat(
             model=settings.chat_model,
-            base_url=base_v1,
-            api_key="ollama",
+            api_key=settings.openai_api_key,
+        )
+    else:
+        # Pathway v0.35.0 OpenAIEmbedder does not forward base_url to AsyncOpenAI;
+        # use LiteLLMEmbedder + LiteLLMChat for local Ollama endpoints.
+        embedder = embedders.LiteLLMEmbedder(
+            model=_ollama_model_id(settings.embed_model),
+            api_base=settings.ollama_base_url,
+        )
+        chat_model = llms.LiteLLMChat(
+            model=_ollama_model_id(settings.chat_model),
+            api_base=settings.ollama_base_url,
         )
 
     store = DocumentStore(

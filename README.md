@@ -12,7 +12,7 @@ data/live_docs/*.md  (Watched continuously — CREATE / MODIFY / DELETE)
 ┌─────────────────────────────────────────────────────────────────────────┐
 │ Pathway Differential Dataflow Live Index (In-Memory + Disk UDF Cache)   │
 │  • POST /v1/statistics      -> file_count, last_modified, last_indexed  │
-│  • POST /v1/inputs          -> live list of indexed document metadata   │
+│  • POST /v2/list_documents  -> live list of indexed document metadata   │
 │  • POST /v1/retrieve        -> top-K retrieval + filepath_globpattern   │
 │  • POST /v2/answer          -> live RAG answer + return_context_docs    │
 └─────────────────────────────────────────────────────────────────────────┘
@@ -55,6 +55,7 @@ make serve-live          # starts Pathway v0.35.0 on http://127.0.0.1:8000
 ```
 
 ### Option B: Single-Container Docker Compose (`127.0.0.1:8000`)
+*(When using the default `PATHWAY_PROVIDER=ollama`, start `ollama serve` on your host first so Docker reaches it via `host.docker.internal:11434`.)*
 ```bash
 cp .env.example .env
 make up
