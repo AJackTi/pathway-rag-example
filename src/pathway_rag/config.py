@@ -85,14 +85,18 @@ def load_settings(env_file: Path | None = None) -> Settings:
                 merged[k] = v
     merged.update(os.environ)
 
+    provider = _get_env(merged, "PATHWAY_PROVIDER", "ollama") or "ollama"
+    default_chat = "gpt-4o-mini" if provider == "openai" else "qwen2.5:3b"
+    default_embed = "text-embedding-3-small" if provider == "openai" else "nomic-embed-text"
+
     return Settings(
         base_url=_get_env(merged, "PATHWAY_BASE_URL", DEFAULT_BASE_URL) or DEFAULT_BASE_URL,
         api_key=_get_env(merged, "PATHWAY_API_KEY") or None,
         openai_api_key=_get_env(merged, "OPENAI_API_KEY") or None,
         watch_dir=Path(_get_env(merged, "PATHWAY_WATCH_DIR") or "data/live_docs"),
         timeout_seconds=_parse_float(merged, "PATHWAY_TIMEOUT_SECONDS", 60.0),
-        provider=_get_env(merged, "PATHWAY_PROVIDER", "ollama") or "ollama",
+        provider=provider,
         ollama_base_url=_get_env(merged, "OLLAMA_BASE_URL", "http://127.0.0.1:11434") or "http://127.0.0.1:11434",
-        chat_model=_get_env(merged, "PATHWAY_CHAT_MODEL", "qwen2.5:3b") or "qwen2.5:3b",
-        embed_model=_get_env(merged, "PATHWAY_EMBED_MODEL", "nomic-embed-text") or "nomic-embed-text",
+        chat_model=_get_env(merged, "PATHWAY_CHAT_MODEL") or default_chat,
+        embed_model=_get_env(merged, "PATHWAY_EMBED_MODEL") or default_embed,
     )

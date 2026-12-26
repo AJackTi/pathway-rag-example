@@ -15,6 +15,8 @@ from urllib.parse import urlparse
 from pathway_rag.files import UnsafePathError, scan_watch_dir
 
 _TOKEN_RE = re.compile(r"[\w]+(?:[.-][\w]+)*", re.UNICODE)
+# Subset of the routes that BaseRAGQuestionAnswerer.build_server registers in Pathway v0.35.0
+_ENDPOINTS = frozenset({"/v1/statistics", "/v2/list_documents", "/v1/retrieve", "/v2/answer"})
 _MAX_REQUEST_BYTES = 5 * 1024 * 1024
 _STOPWORDS = frozenset(
     {
@@ -128,7 +130,7 @@ class _LiveIndexState:
                 "last_indexed": self.last_indexed or max(e["seen_at"] for e in matched),
             }
 
-    def inputs(self, filepath_globpattern: str | None = None, *, return_status: bool = False) -> list[dict[str, Any]]:
+    def list_documents(self, filepath_globpattern: str | None = None, *, return_status: bool = False) -> list[dict[str, Any]]:
         with self.lock:
             out: list[dict[str, Any]] = []
             for rel, entry in sorted(self.files.items()):
@@ -263,11 +265,9 @@ class LiveMockPathwayServer:
 
             def do_GET(self) -> None:
                 path = urlparse(self.path).path
-                if path == "/v1/statistics":
-                    self._send_json(200, state.statistics())
-                    return
-                if path in {"/v1/inputs", "/v2/list_documents"}:
-                    self._send_json(200, state.inputs())
+                # Like the real server, every endpoint accepts POST only
+                if path in _ENDPOINTS:
+                    self._send_json(405, {"detail": f"Method not allowed: use POST {path}"})
                     return
                 self._send_json(404, {"detail": f"Unknown endpoint: {path}"})
 
@@ -283,14 +283,14 @@ class LiveMockPathwayServer:
                 if path == "/v1/statistics":
                     self._send_json(200, state.statistics())
                     return
-                if path in {"/v1/inputs", "/v2/list_documents"}:
+                if path == "/v2/list_documents":
                     glob_pat = data.get("filepath_globpattern")
                     if glob_pat is not None and not isinstance(glob_pat, str):
                         self._send_json(400, {"detail": "filepath_globpattern must be a string"})
                         return
                     self._send_json(
                         200,
-                        state.inputs(glob_pat, return_status=bool(data.get("return_status", False))),
+                        state.list_documents(glob_pat, return_status=bool(data.get("return_status", False))),
                     )
                     return
                 if path == "/v1/retrieve":

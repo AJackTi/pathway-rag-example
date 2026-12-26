@@ -1,4 +1,4 @@
-"""Typed Pathway v0.35.0 VectorStoreServer & BaseRAGQuestionAnswerer REST client."""
+"""Typed Pathway v0.35.0 BaseRAGQuestionAnswerer REST client."""
 
 from __future__ import annotations
 
@@ -125,21 +125,6 @@ class PathwayClient:
             last_indexed=d.get("last_indexed"),
         )
 
-    def inputs(
-        self,
-        *,
-        metadata_filter: str | None = None,
-        filepath_globpattern: str | None = None,
-    ) -> list[dict[str, Any]]:
-        """POST /v1/inputs — list all live-indexed file metadata entries."""
-        body: dict[str, Any] = {}
-        if metadata_filter:
-            body["metadata_filter"] = metadata_filter
-        if filepath_globpattern:
-            body["filepath_globpattern"] = filepath_globpattern
-        data = self._request_json("POST", "/v1/inputs", json=body)
-        return [item for item in data if isinstance(item, dict)] if isinstance(data, list) else []
-
     def retrieve(
         self,
         query: str,
@@ -199,10 +184,17 @@ class PathwayClient:
             context_docs=[c for c in (d.get("context_docs") or []) if isinstance(c, dict)],
         )
 
-    def list_documents(self, *, metadata_filter: str | None = None) -> list[dict[str, Any]]:
+    def list_documents(
+        self,
+        *,
+        metadata_filter: str | None = None,
+        filepath_globpattern: str | None = None,
+    ) -> list[dict[str, Any]]:
         """POST /v2/list_documents — list indexed documents with status."""
         body: dict[str, Any] = {"return_status": True}
         if metadata_filter:
             body["metadata_filter"] = metadata_filter
+        if filepath_globpattern:
+            body["filepath_globpattern"] = filepath_globpattern
         data = self._request_json("POST", "/v2/list_documents", json=body)
         return [item for item in data if isinstance(item, dict)] if isinstance(data, list) else []

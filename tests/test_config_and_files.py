@@ -4,7 +4,7 @@ from pathlib import Path
 import pytest
 
 from pathway_rag.config import ConfigError, load_settings
-from pathway_rag.files import UnsafePathError, scan_watch_dir
+from pathway_rag.files import resolve_watched_file, scan_watch_dir
 
 
 def test_load_settings_defaults_and_non_mutating_dotenv(monkeypatch, tmp_path):
@@ -64,6 +64,41 @@ def test_scan_watch_dir_enforces_containment_and_skips_hidden_or_binary(tmp_path
     found = scan_watch_dir(watch)
     assert [p.name for p in found] == ["alerts.md"]
 
+    # An escaping symlink is skipped with a warning, so it cannot block the other files
     (watch / "escape.md").symlink_to(outside)
-    with pytest.raises(UnsafePathError):
-        scan_watch_dir(watch)
+    with pytest.warns(UserWarning, match="outside"):
+        found = scan_watch_dir(watch)
+    assert [p.name for p in found] == ["alerts.md"]
+
+
+@pytest.mark.filterwarnings("ignore:Skipping")
+def test_resolve_watched_file_applies_the_rules_the_real_server_uses(monkeypatch, tmp_path):
+    monkeypatch.chdir(tmp_path)
+    watch = Path("live")
+    (watch / ".git").mkdir(parents=True)
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    for path in [watch / "ok.md", watch / ".hidden.md", watch / ".git" / "x.md", outside / "d.md"]:
+        path.write_text("text", encoding="utf-8")
+    (watch / "dirlink").symlink_to(outside)
+    (watch / "hidden_target.md").symlink_to(tmp_path / watch / ".hidden.md")
+    (watch / "loop.md").symlink_to(tmp_path / watch / "loop.md")
+
+    expected = (tmp_path / "live" / "ok.md").resolve()
+    # Pathway may report relative or absolute paths
+    assert resolve_watched_file(watch / "ok.md", watch) == expected
+    assert resolve_watched_file(tmp_path / "live" / "ok.md", watch) == expected
+    for name in [".hidden.md", ".git/x.md", "dirlink/d.md", "hidden_target.md", "loop.md", "missing.md"]:
+        assert resolve_watched_file(watch / name, watch) is None, name
+
+
+@pytest.mark.parametrize(
+    "provider, chat, embed",
+    [("ollama", "qwen2.5:3b", "nomic-embed-text"), ("openai", "gpt-4o-mini", "text-embedding-3-small")],
+)
+def test_model_defaults_follow_the_provider(monkeypatch, provider, chat, embed):
+    for key in ["PATHWAY_CHAT_MODEL", "PATHWAY_EMBED_MODEL"]:
+        monkeypatch.delenv(key, raising=False)
+    monkeypatch.setenv("PATHWAY_PROVIDER", provider)
+    settings = load_settings(env_file=Path(".env.example"))
+    assert (settings.chat_model, settings.embed_model) == (chat, embed)

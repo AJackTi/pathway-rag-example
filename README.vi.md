@@ -2,7 +2,7 @@
 
 # Pathway v0.35.0 Real-Time Streaming RAG Example (`pathway-rag-example`)
 
-> **Dự án #5 / 8 trong lộ trình học thực chiến RAG (mỗi thư viện một repo độc lập):**
+> **Dự án #5 / 9 trong lộ trình học thực chiến RAG (mỗi thư viện một repo độc lập):**
 > Làm chủ mô hình **Real-Time Streaming & Live Incremental RAG** với **Pathway v0.35.0** — khác với batch RAG bị cũ dữ liệu cho tới khi bạn chạy lại lệnh `ingest`, Pathway liên tục theo dõi nguồn tài liệu và cập nhật tăng dần chỉ mục Rust differential dataflow chỉ trong vài mili-giây mỗi khi file được **tạo mới, chỉnh sửa hoặc xóa**. Chạy native trực tiếp trên Mac Apple Silicon (`pathway==0.35.0` arm64) hoặc 1 container Docker, kèm sẵn **demo live-sync offline (`make demo-offline`)**.
 
 ```text
@@ -24,7 +24,7 @@ data/live_docs/*.md  (Theo dõi liên tục — TẠO MỚI / SỬA / XÓA)
 
 1. **Incremental Indexing không gián đoạn (Zero-Downtime):** Thả file mới vào thư mục đang theo dõi và truy vấn ngay lập tức — không phải restart server hay embed lại tài liệu cũ.
 2. **Cập nhật & Gỡ bỏ trực tiếp (Live Eviction):** Sửa trạng thái sự cố (`INVESTIGATING` → `RESOLVED`) hoặc xóa chính sách hết hạn — chunk cũ tự biến mất khỏi index để LLM không trích dẫn thông tin lỗi thời.
-3. **Giám sát độ tươi dữ liệu (`/v1/statistics` & `/v1/inputs`):** Kiểm tra `file_count`, `last_modified`, `last_indexed` theo thời gian thực.
+3. **Giám sát độ tươi dữ liệu (`/v1/statistics` & `/v2/list_documents`):** Kiểm tra `file_count`, `last_modified`, `last_indexed` và danh sách file đang index theo thời gian thực.
 4. **Lọc truy xuất động theo Glob (`/v1/retrieve`):** Giới hạn phạm vi tìm kiếm với `filepath_globpattern` (ví dụ `*compliance*`) mà không cần tách nhiều collection vector.
 5. **Chạy Native trên Apple Silicon & Docker:** Chạy `pathway==0.35.0` trực tiếp trên macOS arm64 (`make setup-live && make serve-live`) hoặc Docker (`make up`), kết nối Ollama local hoặc OpenAI.
 
@@ -55,11 +55,14 @@ make serve-live          # mở Pathway v0.35.0 tại http://127.0.0.1:8000
 ```
 
 ### Cách B: 1 Container Docker Compose (`127.0.0.1:8000`)
-*(Khi dùng `PATHWAY_PROVIDER=ollama` mặc định, hãy bật `ollama serve` trên máy chủ trước để container kết nối qua `host.docker.internal:11434`.)*
+*(Khi dùng `PATHWAY_PROVIDER=ollama` mặc định, hãy bật `ollama serve` trên máy chủ trước để container kết nối qua `host.docker.internal:11434`. Container dùng `DOCKER_OLLAMA_BASE_URL`; `OLLAMA_BASE_URL` dành cho cách chạy native. Trên Linux, Ollama chỉ lắng nghe ở `127.0.0.1`, nên cần chạy Ollama với `OLLAMA_HOST` là địa chỉ Docker bridge, thường là `172.17.0.1`.)*
 ```bash
 cp .env.example .env
 make up
 ```
+
+### Dùng OpenAI thay cho Ollama
+Đặt `PATHWAY_PROVIDER=openai` và `OPENAI_API_KEY` trong `.env`. Để trống `PATHWAY_CHAT_MODEL` và `PATHWAY_EMBED_MODEL` để dùng `gpt-4o-mini` và `text-embedding-3-small`.
 
 ### Năm bài thực hành CLI với Live Server (ở terminal thứ 2)
 ```bash
@@ -92,7 +95,9 @@ make test
 ```
 
 * `Dockerfile` chạy bằng user không phải root (`USER pathway`), ghim `python:3.12-slim` + `pathway==0.35.0`; `docker-compose.yml` chỉ bind **`127.0.0.1:8000:8000`**.
-* `src/pathway_rag/files.py` chặn symlink escape, vòng lặp symlink, file ẩn và file nhị phân; `PathwayAPIError` che Bearer token (`[REDACTED]`).
+* Server thật và mock server offline dùng chung một bước kiểm tra file (`src/pathway_rag/files.py`): chỉ index file `.md` nằm trong thư mục theo dõi. File ẩn bị bỏ qua; symlink vòng lặp hoặc trỏ ra ngoài cũng bị bỏ qua kèm cảnh báo. Ở server thật, Pathway vẫn đọc các file đó trước, rồi bước kiểm tra loại chúng trước khi embed hay index.
+* `make setup` cài dependency ghim hash từ `requirements.lock` (cập nhật bằng `make lock`). `make setup-live` ghim `pathway==0.35.0` nhưng không ghim các dependency gián tiếp.
+* Không có secret trong các file được commit; `PathwayAPIError` che Bearer token (`[REDACTED]`).
 
 ---
 
@@ -100,4 +105,4 @@ make test
 
 * **Mã nguồn chính thức Pathway:** [pathwaycom/pathway](https://github.com/pathwaycom/pathway)
 * **Mẫu LLM App chính thức:** [pathwaycom/llm-app](https://github.com/pathwaycom/llm-app)
-* **Dự án trước (#4/8):** [anythingllm-rag-example](https://github.com/AJackTi/anythingllm-rag-example) · **Tiếp theo (#6/8):** [privategpt-rag-example](https://github.com/AJackTi/privategpt-rag-example)
+* **Dự án trước (#4/9):** [anythingllm-rag-example](https://github.com/AJackTi/anythingllm-rag-example) · **Tiếp theo (#6/9):** [privategpt-rag-example](https://github.com/AJackTi/privategpt-rag-example)
