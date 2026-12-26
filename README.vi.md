@@ -1,0 +1,87 @@
+> 🌐 **Language:** [English](README.md) | **Tiếng Việt**
+
+# Pathway v0.35.0 Real-Time Streaming RAG Example (`pathway-rag-example`)
+
+> **Dự án #5 / 8 trong lộ trình học thực chiến RAG (mỗi thư viện một repo độc lập):**
+> Làm chủ mô hình **Real-Time Streaming & Live Incremental RAG** với **Pathway v0.35.0** — khác với batch RAG bị cũ dữ liệu cho tới khi bạn chạy lại lệnh `ingest`, Pathway liên tục theo dõi nguồn tài liệu và cập nhật tăng dần chỉ mục Rust differential dataflow chỉ trong vài mili-giây mỗi khi file được **tạo mới, chỉnh sửa hoặc xóa**. Chạy native trực tiếp trên Mac Apple Silicon (`pathway==0.35.0` arm64) hoặc 1 container Docker, kèm sẵn **demo live-sync offline (`make demo-offline`)**.
+
+```text
+data/live_docs/*.md  (Theo dõi liên tục — TẠO MỚI / SỬA / XÓA)
+   │
+   ▼  pw.io.fs.read(..., mode="streaming", with_metadata=True)
+┌─────────────────────────────────────────────────────────────────────────┐
+│ Pathway Differential Dataflow Live Index (In-Memory + Disk UDF Cache)   │
+│  • POST /v1/statistics      -> file_count, last_modified, last_indexed  │
+│  • POST /v1/inputs          -> danh sách metadata tài liệu đang index   │
+│  • POST /v1/retrieve        -> truy xuất top-K + lọc filepath_glob      │
+│  • POST /v2/answer          -> trả lời RAG trực tiếp + context_docs     │
+└─────────────────────────────────────────────────────────────────────────┘
+```
+
+---
+
+## 1. Năm kiến thức Streaming RAG cốt lõi bạn sẽ nắm vững
+
+1. **Incremental Indexing không gián đoạn (Zero-Downtime):** Thả file mới vào thư mục đang theo dõi và truy vấn ngay lập tức — không phải restart server hay embed lại tài liệu cũ.
+2. **Cập nhật & Gỡ bỏ trực tiếp (Live Eviction):** Sửa trạng thái sự cố (`INVESTIGATING` → `RESOLVED`) hoặc xóa chính sách hết hạn — chunk cũ tự biến mất khỏi index để LLM không trích dẫn thông tin lỗi thời.
+3. **Giám sát độ tươi dữ liệu (`/v1/statistics` & `/v1/inputs`):** Kiểm tra `file_count`, `last_modified`, `last_indexed` theo thời gian thực.
+4. **Lọc truy xuất động theo Glob (`/v1/retrieve`):** Giới hạn phạm vi tìm kiếm với `filepath_globpattern` (ví dụ `*compliance*`) mà không cần tách nhiều collection vector.
+5. **Chạy Native trên Apple Silicon & Docker:** Chạy `pathway==0.35.0` trực tiếp trên macOS arm64 (`make setup-live && make serve-live`) hoặc Docker (`make up`), kết nối Ollama local hoặc OpenAI.
+
+---
+
+## 2. Trải nghiệm Live Incremental Indexing trong 5 giây (Offline — không cần cài nặng)
+
+```bash
+# 1. Cài .venv cực nhẹ (chỉ httpx + python-dotenv)
+make setup
+
+# 2. Quan sát luồng TẠO MỚI -> SỬA -> LỌC GLOB -> XÓA đồng bộ live theo thời gian thực!
+make demo-offline
+```
+
+---
+
+## 3. Chạy Pathway v0.35.0 Live Server thật
+
+### Cách A: Chạy Native trên macOS Apple Silicon / Linux *(nhanh nhất, không cần Docker)*
+```bash
+cp .env.example .env
+make setup-live          # cài wheel native pathway==0.35.0
+ollama serve             # bật Ollama với qwen2.5:3b & nomic-embed-text
+make serve-live          # mở Pathway v0.35.0 tại http://127.0.0.1:8000
+```
+
+### Cách B: 1 Container Docker Compose (`127.0.0.1:8000`)
+```bash
+cp .env.example .env
+make up
+```
+
+### Năm bài thực hành CLI với Live Server (ở terminal thứ 2)
+```bash
+make stats
+make inputs
+.venv/bin/python -m pathway_rag retrieve "INC-701 egress spike" --k 3
+.venv/bin/python -m pathway_rag retrieve "SOC2-LIVE" --glob "*compliance*" --k 2
+.venv/bin/python -m pathway_rag ask "What is the ALERT-FIN-01 budget threshold?"
+```
+
+---
+
+## 4. Kiểm thử & Bảo mật
+
+```bash
+make test
+```
+
+* `Dockerfile` chạy bằng user không phải root (`USER pathway`), ghim `python:3.12-slim` + `pathway==0.35.0`; `docker-compose.yml` chỉ bind **`127.0.0.1:8000:8000`**.
+* `src/pathway_rag/files.py` chặn symlink escape, vòng lặp symlink, file ẩn và file nhị phân; `PathwayAPIError` che Bearer token (`[REDACTED]`).
+
+---
+
+## 5. Tham chiếu chính thức & Điều hướng chuỗi dự án
+
+* **Mã nguồn chính thức Pathway:** [pathwaycom/pathway](https://github.com/pathwaycom/pathway)
+* **Mẫu LLM App chính thức:** [pathwaycom/llm-app](https://github.com/pathwaycom/llm-app)
+* **Dự án trước (#4/8):** [anythingllm-rag-example](https://github.com/AJackTi/anythingllm-rag-example) · **Tiếp theo (#6/8):** [privategpt-rag-example](https://github.com/AJackTi/privategpt-rag-example)

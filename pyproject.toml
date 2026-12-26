@@ -1,0 +1,32 @@
+[build-system]
+requires = ["setuptools>=68.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "pathway-rag-example"
+version = "0.1.0"
+description = "Project #5: Pathway v0.35.0 Real-Time Streaming & Incremental Live-Indexing RAG lab"
+readme = "README.md"
+requires-python = ">=3.11"
+dependencies = [
+    "httpx>=0.28.0,<1.0.0",
+    "python-dotenv>=1.2.0,<2.0.0",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=9.0.0,<10.0.0",
+    "pyyaml>=6.0,<7.0",
+]
+live = [
+    "pathway==0.35.0",
+]
+
+[project.scripts]
+pathway-rag = "pathway_rag.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

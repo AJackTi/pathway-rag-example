@@ -1,0 +1,28 @@
+services:
+  pathway-rag:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: pathway-rag-lab
+    restart: unless-stopped
+    ports:
+      # Loopback-only: bind strictly to localhost during local learning
+      - "127.0.0.1:8000:8000"
+    environment:
+      PATHWAY_WATCH_DIR: /app/data/live_docs
+      PATHWAY_PROVIDER: ${PATHWAY_PROVIDER:-ollama}
+      OLLAMA_BASE_URL: ${OLLAMA_BASE_URL:-http://host.docker.internal:11434}
+      PATHWAY_CHAT_MODEL: ${PATHWAY_CHAT_MODEL:-qwen2.5:3b}
+      PATHWAY_EMBED_MODEL: ${PATHWAY_EMBED_MODEL:-nomic-embed-text}
+      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+    volumes:
+      - ./data/live_docs:/app/data/live_docs
+      - ./Cache:/app/Cache
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    healthcheck:
+      test: ["CMD-SHELL", "curl -sf http://127.0.0.1:8000/v1/statistics || exit 1"]
+      interval: 20s
+      timeout: 5s
+      retries: 5
+      start_period: 25s
